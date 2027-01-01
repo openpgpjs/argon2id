@@ -63,6 +63,15 @@ describe('argon2id tests', () => {
     expect(uint8ArrayToHex(tag)).to.equal(expected);
   });
 
+  it('Test memory size that is not a multiple of 4 * parallelism', function () {
+    // Close to the initial wasm memory size, which has to fit the rounded-down memory size only
+    const tag = argon2id({
+      password: new Uint8Array(32).fill(1), salt: new Uint8Array(16).fill(2),
+      passes: 1, memorySize: 66559, parallelism: 4, tagLength: 32
+    });
+    expect(uint8ArrayToHex(tag)).to.equal('6f060c39a7c5b61afd3c0fe0794d57f00c1d6032bbc433f03d509b9f252ec9cc'); // from OpenSSL
+  });
+
   describe('parameter validation', function () {
     const params = {
       password: new Uint8Array(32).fill(1), salt: new Uint8Array(16).fill(2),
