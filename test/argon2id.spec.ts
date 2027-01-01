@@ -62,6 +62,39 @@ describe('argon2id tests', () => {
 
     expect(uint8ArrayToHex(tag)).to.equal(expected);
   });
+
+  describe('parameter validation', function () {
+    const params = {
+      password: new Uint8Array(32).fill(1), salt: new Uint8Array(16).fill(2),
+      passes: 1, memorySize: 64, parallelism: 4, tagLength: 32
+    };
+
+    // expected values from OpenSSL
+    it('accepts passwords and secrets of any length', function () {
+      expect(uint8ArrayToHex(argon2id({ ...params, password: new Uint8Array() }))).to.equal(
+        'a901f9f508a97e2818410a3e072ad9e5edb65d16d18b478203263901ad9fb3de'
+      );
+      expect(uint8ArrayToHex(argon2id({ ...params, password: new Uint8Array([1]) }))).to.equal(
+        '583137dec9efdbeca98fc04250356ac4a58701a20220dd45f568a53418c0b413'
+      );
+      expect(uint8ArrayToHex(argon2id({ ...params, secret: new Uint8Array(64).fill(3) }))).to.equal(
+        '67f5598b8110329b38bb0e573a81b9a5ee980b473e35ea7b65f039cdfa5f9009'
+      );
+    });
+
+    it('rejects salts below 8 bytes', function () {
+      for (const length of [0, 1, 7]) {
+        expect(() => argon2id({ ...params, salt: new Uint8Array(length).fill(65) })).to.throw(/salt size/);
+      }
+    });
+
+    it('rejects passes and parallelism that are not positive integers', function () {
+      for (const value of [0, -1, 1.5, NaN]) {
+        expect(() => argon2id({ ...params, passes: value })).to.throw(/passes should be/);
+        expect(() => argon2id({ ...params, parallelism: value })).to.throw(/parallelism should be/);
+      }
+    });
+  });
 })
 
 
