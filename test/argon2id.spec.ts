@@ -4,13 +4,22 @@ import type { computeHash } from '../index';
 
 describe('argon2id tests', () => {
   let argon2id: computeHash;
+  let memory: WebAssembly.Memory;
 
   before('load wasm', async function () {
     // Node tests do not use a bundler, so we need an alternative entry-point
     // @ts-ignore
     const { default: loadWasm } = isNode ? await import(/* webpackIgnore: true */ './helpers/node-loader.ts') : await import('../index.js');
+    // keep a reference to the wasm memory, to check its contents
+    const { Memory } = WebAssembly;
+    WebAssembly.Memory = class extends Memory {
+      constructor(descriptor: WebAssembly.MemoryDescriptor) {
+        super(descriptor);
+        memory = this;
+      }
+    };
     argon2id = await loadWasm();
-
+    WebAssembly.Memory = Memory;
   });
 
   it('Test vector, 3 passes', function () {
@@ -70,6 +79,17 @@ describe('argon2id tests', () => {
       passes: 1, memorySize: 66559, parallelism: 4, tagLength: 32
     });
     expect(uint8ArrayToHex(tag)).to.equal('6f060c39a7c5b61afd3c0fe0794d57f00c1d6032bbc433f03d509b9f252ec9cc'); // from OpenSSL
+  });
+
+  it('Clears the memory after use', function () {
+    argon2id({
+      password: new Uint8Array(32).fill(1), salt: new Uint8Array(16).fill(2),
+      passes: 1, memorySize: 64, parallelism: 4, tagLength: 32
+    });
+    let nonZero = 0;
+    const words = new Uint32Array(memory.buffer);
+    for (let i = 0; i < words.length; i++) nonZero |= words[i];
+    expect(nonZero).to.equal(0);
   });
 
   describe('parameter validation', function () {
