@@ -4,13 +4,22 @@ import type { computeHash } from '../index';
 
 describe('argon2id tests', () => {
   let argon2id: computeHash;
+  let memory: WebAssembly.Memory;
 
   before('load wasm', async function () {
     // Node tests do not use a bundler, so we need an alternative entry-point
     // @ts-ignore
     const { default: loadWasm } = isNode ? await import(/* webpackIgnore: true */ './helpers/node-loader.ts') : await import('../index.js');
+    // keep a reference to the wasm memory, to check its contents
+    const { Memory } = WebAssembly;
+    WebAssembly.Memory = class extends Memory {
+      constructor(descriptor: WebAssembly.MemoryDescriptor) {
+        super(descriptor);
+        memory = this;
+      }
+    };
     argon2id = await loadWasm();
-
+    WebAssembly.Memory = Memory;
   });
 
   it('Test vector, 3 passes', function () {
@@ -61,6 +70,59 @@ describe('argon2id tests', () => {
     });
 
     expect(uint8ArrayToHex(tag)).to.equal(expected);
+  });
+
+  it('Test memory size that is not a multiple of 4 * parallelism', function () {
+    // Close to the initial wasm memory size, which has to fit the rounded-down memory size only
+    const tag = argon2id({
+      password: new Uint8Array(32).fill(1), salt: new Uint8Array(16).fill(2),
+      passes: 1, memorySize: 66559, parallelism: 4, tagLength: 32
+    });
+    expect(uint8ArrayToHex(tag)).to.equal('6f060c39a7c5b61afd3c0fe0794d57f00c1d6032bbc433f03d509b9f252ec9cc'); // from OpenSSL
+  });
+
+  it('Clears the memory after use', function () {
+    argon2id({
+      password: new Uint8Array(32).fill(1), salt: new Uint8Array(16).fill(2),
+      passes: 1, memorySize: 64, parallelism: 4, tagLength: 32
+    });
+    let nonZero = 0;
+    const words = new Uint32Array(memory.buffer);
+    for (let i = 0; i < words.length; i++) nonZero |= words[i];
+    expect(nonZero).to.equal(0);
+  });
+
+  describe('parameter validation', function () {
+    const params = {
+      password: new Uint8Array(32).fill(1), salt: new Uint8Array(16).fill(2),
+      passes: 1, memorySize: 64, parallelism: 4, tagLength: 32
+    };
+
+    // expected values from OpenSSL
+    it('accepts passwords and secrets of any length', function () {
+      expect(uint8ArrayToHex(argon2id({ ...params, password: new Uint8Array() }))).to.equal(
+        'a901f9f508a97e2818410a3e072ad9e5edb65d16d18b478203263901ad9fb3de'
+      );
+      expect(uint8ArrayToHex(argon2id({ ...params, password: new Uint8Array([1]) }))).to.equal(
+        '583137dec9efdbeca98fc04250356ac4a58701a20220dd45f568a53418c0b413'
+      );
+      expect(uint8ArrayToHex(argon2id({ ...params, secret: new Uint8Array(64).fill(3) }))).to.equal(
+        '67f5598b8110329b38bb0e573a81b9a5ee980b473e35ea7b65f039cdfa5f9009'
+      );
+    });
+
+    it('rejects salts below 8 bytes', function () {
+      for (const length of [0, 1, 7]) {
+        expect(() => argon2id({ ...params, salt: new Uint8Array(length).fill(65) })).to.throw(/salt size/);
+      }
+    });
+
+    it('rejects passes and parallelism that are not positive integers', function () {
+      for (const value of [0, -1, 1.5, NaN]) {
+        expect(() => argon2id({ ...params, passes: value })).to.throw(/passes should be/);
+        expect(() => argon2id({ ...params, parallelism: value })).to.throw(/parallelism should be/);
+      }
+    });
   });
 })
 
